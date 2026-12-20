@@ -22,6 +22,13 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Aurora Valley Air Tour: a WebGL dusk-valley flight game. Take off from the
+// runway, thread eight glowing rings over the river and village, then land
+// back on the strip before fuel runs out. The entry point below packages
+// game/ and screenshots/ for the judge exactly as the kit expects.
+const ENTRY_TITLE = 'Aurora Valley Air Tour';
+console.log(`Packaging ${ENTRY_TITLE} for the flight game bounty...`);
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
