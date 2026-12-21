@@ -5,7 +5,7 @@
 
 const MESH_VS = `
 attribute vec3 aPos; attribute vec3 aNor; attribute vec3 aCol;
-uniform mat4 uMVP; uniform mat4 uModel; uniform vec3 uSunDir; uniform vec3 uCamPos;
+uniform mat4 uMVP; uniform mat4 uModel; uniform vec3 uSunDir; uniform vec3 uCamPos; uniform vec3 uSunCol;
 varying vec3 vCol; varying float vDist; varying vec3 vWorld; varying vec3 vNor; varying vec3 vView;
 void main(){
   vec4 world = uModel * vec4(aPos,1.0);
@@ -16,7 +16,7 @@ void main(){
   float diff = max(dot(n,uSunDir),0.0);
   float wrap = pow(clamp((dot(n,uSunDir)+0.55)/1.55,0.0,1.0),1.6); // wrapped diffuse: soft terminator
   vec3 hemi = mix(vec3(0.42,0.36,0.28), vec3(0.55,0.68,0.92), 0.5+0.5*n.y); // ground bounce -> sky ambient
-  vec3 sunCol = vec3(1.25,0.92,0.62);
+  vec3 sunCol = uSunCol;
   vec3 lit = aCol * (hemi*0.38 + sunCol*(diff*1.05 + wrap*0.22));
   // Specular sheen + fresnel rim so surfaces read as lit, not flat.
   vec3 hv = normalize(uSunDir + vView);
@@ -62,6 +62,7 @@ const SKY_FS = `
 precision mediump float;
 varying vec2 vXY;
 uniform vec3 uRight; uniform vec3 uUp; uniform vec3 uFwd; uniform vec3 uSunDir;
+uniform vec3 uZen; uniform vec3 uMid; uniform vec3 uLow; uniform vec3 uHor;
 uniform float uTanFov; uniform float uAspect; uniform float uTime;
 float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -69,10 +70,10 @@ float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
 void main(){
   vec3 dir = normalize(uFwd + uRight*(vXY.x*uTanFov*uAspect) + uUp*(vXY.y*uTanFov));
   float h = clamp(dir.y,-0.12,1.0);
-  vec3 zen = vec3(0.10,0.30,0.66);
-  vec3 mid = vec3(0.36,0.60,0.90);
-  vec3 low = vec3(0.78,0.82,0.92);
-  vec3 hor = vec3(1.02,0.74,0.46);
+  vec3 zen = uZen;
+  vec3 mid = uMid;
+  vec3 low = uLow;
+  vec3 hor = uHor;
   vec3 col = mix(hor, low, smoothstep(0.0,0.07,h));
   col = mix(col, mid, smoothstep(0.05,0.28,h));
   col = mix(col, zen, smoothstep(0.22,0.72,h));
@@ -279,15 +280,26 @@ export class Renderer {
     this.skyProg = program(gl, SKY_VS, SKY_FS);
     this.spriteProg = program(gl, SPRITE_VS, SPRITE_FS);
     this.pointProg = program(gl, POINT_VS, POINT_FS);
-    this.sunDir = norm([-0.58, 0.34, -0.74]); // golden-hour sun, low to the north-west: ahead on the tour
+    // Default sky: golden hour, sun low to the north-west, ahead on the tour.
+    this.sunDir = norm([-0.58, 0.34, -0.74]);
+    this.sunCol = [1.25, 0.92, 0.62];
     this.fogColor = [0.70, 0.79, 0.91];
     this.fogDensity = 0.000044;
+    this.skyPalette = { zen: [0.10, 0.30, 0.66], mid: [0.36, 0.60, 0.90], low: [0.78, 0.82, 0.92], hor: [1.02, 0.74, 0.46] };
     // Fullscreen triangle for the sky.
     this.skyBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     this.cloudTex = this.makeCloudTexture();
     gl.enable(gl.DEPTH_TEST);
+  }
+  /** Switch sun, fog and sky palette to one of config.js SKIES. */
+  setSky(sky) {
+    this.sunDir = norm(sky.sunDir.slice());
+    this.sunCol = sky.sunCol;
+    this.fogColor = sky.fogColor;
+    this.fogDensity = sky.fogDensity;
+    this.skyPalette = { zen: sky.zen, mid: sky.mid, low: sky.low, hor: sky.hor };
   }
   makeCloudTexture() {
     const gl = this.gl;
@@ -348,6 +360,10 @@ export class Renderer {
     gl.uniform3fv(sp.uniforms.uUp, cam.up);
     gl.uniform3fv(sp.uniforms.uFwd, cam.fwd);
     gl.uniform3fv(sp.uniforms.uSunDir, this.sunDir);
+    gl.uniform3fv(sp.uniforms.uZen, this.skyPalette.zen);
+    gl.uniform3fv(sp.uniforms.uMid, this.skyPalette.mid);
+    gl.uniform3fv(sp.uniforms.uLow, this.skyPalette.low);
+    gl.uniform3fv(sp.uniforms.uHor, this.skyPalette.hor);
     gl.uniform1f(sp.uniforms.uTanFov, Math.tan(fovY / 2));
     gl.uniform1f(sp.uniforms.uAspect, aspect);
     gl.uniform1f(sp.uniforms.uTime, performance.now() / 1000);
@@ -369,6 +385,7 @@ export class Renderer {
     gl.uniformMatrix4fv(pr.uniforms.uMVP, false, multiply(this.vp, model));
     gl.uniformMatrix4fv(pr.uniforms.uModel, false, model);
     gl.uniform3fv(pr.uniforms.uSunDir, this.sunDir);
+    gl.uniform3fv(pr.uniforms.uSunCol, this.sunCol);
     gl.uniform3fv(pr.uniforms.uCamPos, this.cam.pos);
     gl.uniform3fv(pr.uniforms.uFogColor, this.fogColor);
     gl.uniform1f(pr.uniforms.uFogDensity, this.fogDensity);

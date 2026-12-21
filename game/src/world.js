@@ -1,24 +1,53 @@
 // world.js — the flight model and the mission. Arcade-but-honest physics:
 // throttle drives airspeed, pitch trades speed for height, banked turns
-// cost speed, slow flight stalls, and the ground is unforgiving unless you
-// meet the runway gently, aligned, gear down. Mission: take off, thread
-// eight target rings around the valley, then land back at the airfield.
-import { AIRFIELD, FLIGHT, RINGS, SCORE } from './config.js';
+// cost speed, slow flight stalls, crosswind gusts drift the aeroplane,
+// and the ground is unforgiving unless you meet the runway gently,
+// aligned, gear down. Mission: pick one of three routes (24 rings in
+// total), one of three aircraft and one of three skies, thread the
+// route's eight rings, then land back at the airfield for the debrief.
+import { AIRCRAFT, AIRFIELD, FLIGHT, ROUTES, SCORE, SKIES, defaultSelection } from './config.js';
 import { clamp, lerp } from './random.js';
 import { heightAt, onRunway } from './terrain.js';
 
-/** Unit normal of each ring's plane, pointing along the course direction. */
-export const RING_NORMALS = RINGS.map((ring, i) => {
-  const prev = i === 0 ? { x: AIRFIELD.x, y: 260, z: AIRFIELD.z } : RINGS[i - 1];
-  const next = i === RINGS.length - 1 ? { x: AIRFIELD.x, y: 220, z: AIRFIELD.z } : RINGS[i + 1];
-  const d = [next.x - prev.x, next.y - prev.y, next.z - prev.z];
-  const l = Math.hypot(...d) || 1;
-  return [d[0] / l, d[1] / l, d[2] / l];
-});
+/** Unit normals of a route's ring planes, along the course direction. */
+export function ringNormals(rings) {
+  return rings.map((ring, i) => {
+    // Normal along the approach into the ring (prev -> ring), so the
+    // crossing test fires for the direction the course is actually flown
+    // — including the last ring, where the return leg reverses course.
+    const prev = i === 0 ? { x: AIRFIELD.x, y: 260, z: AIRFIELD.z } : rings[i - 1];
+    const d = [ring.x - prev.x, ring.y - prev.y, ring.z - prev.z];
+    const l = Math.hypot(...d) || 1;
+    return [d[0] / l, d[1] / l, d[2] / l];
+  });
+}
+export const RING_NORMALS = ringNormals(ROUTES[0].rings);
 
-export function createWorld() {
+/** Debrief grade from rings, landing, hull and completion. */
+export function gradeFor(state) {
+  const frac = state.ringsPassed / state.rings.length;
+  let pts = frac * 55 + (state.phase === 'complete' ? 25 : 0)
+    + clamp(state.hull, 0, 1) * 10 + clamp(state.fuel, 0, 1) * 5
+    + (state.touchdownSink > 0 && state.touchdownSink < 2.2 ? 5 : state.touchdownSink < 4 ? 3 : 0);
+  if (state.phase === 'crashed') pts = Math.min(pts, 38);
+  return pts >= 88 ? 'S' : pts >= 72 ? 'A' : pts >= 52 ? 'B' : 'C';
+}
+
+export function createWorld(selection = defaultSelection()) {
   const state = {};
+  /** Apply a menu selection: route rings, aircraft model, sky wind. */
+  function configure(sel) {
+    state.selection = { ...sel };
+    state.route = ROUTES[sel.route];
+    state.rings = state.route.rings;
+    state.normals = ringNormals(state.rings);
+    state.aircraft = AIRCRAFT[sel.aircraft];
+    state.sky = SKIES[sel.sky];
+  }
+  configure(selection);
   function reset() {
+    const keep = { selection: state.selection, route: state.route, rings: state.rings,
+      normals: state.normals, aircraft: state.aircraft, sky: state.sky };
     Object.assign(state, {
       pos: [AIRFIELD.x, AIRFIELD.elevation + 1.7, AIRFIELD.z + 640],
       heading: 0, pitch: 0, roll: 0, speed: 0, throttle: 0,
@@ -28,6 +57,9 @@ export function createWorld() {
       phase: 'ready', // ready | flying | complete | crashed
       message: '', messageUntil: 0, lastLandingQuality: '',
       particles: [], events: [], propAngle: 0, touchdownSink: 0,
+      bullseyes: 0, windNow: { x: 0, z: 0, speed: 0, fromDeg: 0 },
+      breakdown: { rings: 0, landing: 0, time: 0, fuel: 0 },
+      ...keep,
     });
   }
   reset();
@@ -50,8 +82,8 @@ export function createWorld() {
 
   function checkRing(prev, next) {
     const i = state.ringsPassed;
-    if (i >= RINGS.length) return;
-    const ring = RINGS[i], n = RING_NORMALS[i];
+    if (i >= state.rings.length) return;
+    const ring = state.rings[i], n = state.normals[i];
     const dPrev = (prev[0] - ring.x) * n[0] + (prev[1] - ring.y) * n[1] + (prev[2] - ring.z) * n[2];
     const dNext = (next[0] - ring.x) * n[0] + (next[1] - ring.y) * n[1] + (next[2] - ring.z) * n[2];
     if (dPrev < 0 && dNext >= 0) {
@@ -62,12 +94,14 @@ export function createWorld() {
         const bullseye = radial <= ring.r * 0.38;
         const gained = SCORE.ring + (bullseye ? SCORE.bullseye : 0);
         state.score += gained;
+        state.breakdown.rings += gained;
+        if (bullseye) state.bullseyes += 1;
         state.ringsPassed += 1;
         burst(ring.x, ring.y, ring.z, bullseye ? [1, 0.82, 0.25] : [0.35, 0.95, 1]);
         emit(bullseye ? 'bullseye' : 'ring');
-        say(state.ringsPassed >= RINGS.length
+        say(state.ringsPassed >= state.rings.length
           ? `Final ring! +${gained} — now bring her home to the runway`
-          : `Ring ${state.ringsPassed}/${RINGS.length}  +${gained}${bullseye ? '  BULLSEYE!' : ''}`);
+          : `Ring ${state.ringsPassed}/${state.rings.length}  +${gained}${bullseye ? '  BULLSEYE!' : ''}`);
       } else if (radial <= ring.r * 1.7) {
         say('So close — thread the glowing ring', 2);
         emit('miss');
@@ -92,8 +126,18 @@ export function createWorld() {
     }
     if (input.throttle > 0 && !state.started) { state.started = true; state.phase = 'flying'; }
     if (state.started) state.time += dt;
+    const ac = state.aircraft;
     state.throttle = clamp(state.throttle + input.throttle * dt * 0.55, 0, 1);
-    if (state.fuel > 0) state.fuel = Math.max(0, state.fuel - dt * (0.12 + state.throttle) / FLIGHT.fuelSeconds);
+    if (state.fuel > 0) state.fuel = Math.max(0, state.fuel - dt * (0.12 + state.throttle) / ac.fuelSeconds);
+    // Wind: steady vector plus slow gusts; the HUD reads windNow.
+    const w = state.sky.wind;
+    const gust = 1 + (w.gust / Math.max(1, Math.hypot(w.x, w.z)))
+      * (0.6 * Math.sin(state.time * 0.9) + 0.4 * Math.sin(state.time * 2.37 + 1.3));
+    state.windNow = {
+      x: w.x * gust, z: w.z * gust,
+      speed: Math.hypot(w.x, w.z) * gust,
+      fromDeg: ((Math.atan2(-w.x, w.z) * 180 / Math.PI) + 360) % 360,
+    };
     const power = state.fuel > 0 ? state.throttle : 0;
     state.propAngle += dt * (4 + power * 95 + state.speed * 0.25);
 
@@ -102,32 +146,32 @@ export function createWorld() {
       // Ground roll: steer with rudder, rotate when fast enough.
       state.heading += input.steer * dt * clamp(state.speed / 22, 0, 1) * 0.5;
       state.roll = lerp(state.roll, 0, dt * 6);
-      const wantPitch = state.speed > 33 ? clamp(input.pitch, 0, 1) * 0.24 : 0;
+      const wantPitch = state.speed > ac.rotateSpeed - 3 ? clamp(input.pitch, 0, 1) * 0.24 : 0;
       state.pitch = lerp(state.pitch, wantPitch, dt * 3.2);
-      const target = power * FLIGHT.maxSpeed * 1.02;
+      const target = power * ac.maxSpeed * 1.02;
       state.speed += clamp((target - state.speed) * 0.30, -12, 5.2) * dt;
       if (input.brake) state.speed = Math.max(0, state.speed - 16 * dt);
-      if (state.speed > 36 && state.pitch > 0.07) {
+      if (state.speed > ac.rotateSpeed && state.pitch > 0.07) {
         state.onGround = false;
         if (!state.airborneOnce) { state.airborneOnce = true; say('Airborne! Follow the gold ring — mouse or arrows to fly'); emit('takeoff'); }
       }
     } else {
       // Airborne: pitch and bank with speed-dependent authority.
-      state.pitch = clamp(state.pitch + input.pitch * dt * 1.05 * authority, -0.85, 0.8);
-      state.roll = clamp(state.roll + input.roll * dt * 2.4 * authority, -1.25, 1.25);
+      state.pitch = clamp(state.pitch + input.pitch * dt * ac.pitchRate * authority, -0.85, 0.8);
+      state.roll = clamp(state.roll + input.roll * dt * ac.rollRate * authority, -1.25, 1.25);
       if (Math.abs(input.roll) < 0.02) state.roll = lerp(state.roll, 0, dt * 0.55); // gentle self-level
       if (Math.abs(input.pitch) < 0.02) state.pitch = lerp(state.pitch, clamp(state.pitch, -0.06, 0.10), dt * 0.4);
       const turnRate = FLIGHT.gravity * Math.tan(clamp(state.roll, -1.1, 1.1)) / Math.max(state.speed, 24);
       state.heading += turnRate * dt;
       // Energy: engine vs drag vs gravity along the flight path.
-      const dragK = 0.30 + (state.flaps ? 0.16 : 0) + (state.gear ? 0.05 : 0) + Math.abs(state.roll) * 0.10;
-      const target = power * FLIGHT.maxSpeed * (state.flaps ? 0.8 : 1) * (state.gear ? 0.96 : 1);
+      const dragK = (0.30 + (state.flaps ? 0.16 : 0) + (state.gear ? 0.05 : 0) + Math.abs(state.roll) * 0.10) * ac.drag;
+      const target = power * ac.maxSpeed * (state.flaps ? 0.8 : 1) * (state.gear ? 0.96 : 1);
       state.speed += (clamp((target - state.speed) * dragK, -13, 8.5) - Math.sin(state.pitch) * FLIGHT.gravity * 0.92) * dt;
       if (input.brake) state.speed = Math.max(0, state.speed - 10 * dt);
-      state.speed = clamp(state.speed, 0, 150);
-      state.stalled = state.speed < FLIGHT.stallSpeed;
+      state.speed = clamp(state.speed, 0, ac.maxSpeed * 1.35);
+      state.stalled = state.speed < ac.stallSpeed;
       if (state.stalled) state.pitch = lerp(state.pitch, -0.42, dt * 1.6); // nose drops
-      if (state.speed > 132) { state.hull -= dt * 0.03; if (Math.random() < dt * 2) say('Overspeed — airframe shuddering!', 1.4); }
+      if (state.speed > ac.maxSpeed * 1.12) { state.hull -= dt * 0.03; if (Math.random() < dt * 2) say('Overspeed — airframe shuddering!', 1.4); }
       if (state.pos[1] > 2500) state.pitch = lerp(state.pitch, Math.min(state.pitch, 0), dt);
     }
 
@@ -136,12 +180,16 @@ export function createWorld() {
     const vx = Math.sin(state.heading) * cp * state.speed;
     const vz = -Math.cos(state.heading) * cp * state.speed;
     let vy = Math.sin(state.pitch) * state.speed;
-    if (!state.onGround && state.stalled) vy -= (FLIGHT.stallSpeed - state.speed) * 0.55;
+    if (!state.onGround && state.stalled) vy -= (ac.stallSpeed - state.speed) * 0.55 / ac.lift;
     if (state.onGround) vy = 0;
     state.vspeed = vy;
     state.pos[0] += vx * dt;
     state.pos[1] += vy * dt;
     state.pos[2] += vz * dt;
+    if (!state.onGround) { // the wind carries the aeroplane with the air mass
+      state.pos[0] += state.windNow.x * dt;
+      state.pos[2] += state.windNow.z * dt;
+    }
     // Keep the tour inside the valley bowl.
     const edge = Math.hypot(state.pos[0], state.pos[2]);
     if (edge > 8800) { state.pos[0] *= 8800 / edge; state.pos[2] *= 8800 / edge; say('Turn back — the tour stays in Aurora Valley', 2); }
@@ -160,12 +208,13 @@ export function createWorld() {
         if (paved && aligned && state.gear && sink < 6.5 && Math.abs(state.roll) < 0.4 && state.speed < 78) {
           const soft = sink < 2.2;
           state.lastLandingQuality = soft ? 'greased it on' : sink < 4 ? 'firm but fair' : 'heavy arrival';
-          if (state.ringsPassed >= RINGS.length) {
+          if (state.ringsPassed >= state.rings.length) {
             const bonus = SCORE.landing + (soft ? SCORE.softLanding : 0);
             state.score += bonus;
+            state.breakdown.landing += bonus;
             say(`Touchdown — you ${state.lastLandingQuality}. Landing bonus +${bonus}`, 5);
           } else {
-            say(`Touchdown — you ${state.lastLandingQuality}. ${RINGS.length - state.ringsPassed} rings still out there`, 4);
+            say(`Touchdown — you ${state.lastLandingQuality}. ${state.rings.length - state.ringsPassed} rings still out there`, 4);
           }
           emit('touchdown');
           state.hull -= sink > 4.5 ? 0.12 : 0.02;
@@ -183,11 +232,14 @@ export function createWorld() {
       if (state.phase !== 'crashed') {
         if (state.speed < 32) state.pitch = lerp(state.pitch, 0, dt * 5); // don't fight rotation
         // Mission complete once rolled to a stop back home.
-        if (state.ringsPassed >= RINGS.length && paved && state.speed < 6 && state.airborneOnce) {
+        if (state.ringsPassed >= state.rings.length && paved && state.speed < 6 && state.airborneOnce) {
           state.phase = 'complete';
           const timeBonus = Math.max(0, Math.round((900 - state.time) * SCORE.perSecondLeft));
-          state.score += timeBonus;
-          say(`Tour complete! Time bonus +${timeBonus}`, 8);
+          const fuelBonus = Math.round(state.fuel * 100) * SCORE.perFuelPercent;
+          state.breakdown.time += timeBonus;
+          state.breakdown.fuel += fuelBonus;
+          state.score += timeBonus + fuelBonus;
+          say(`Tour complete! Time bonus +${timeBonus}, fuel bonus +${fuelBonus}`, 8);
           emit('complete');
         }
       }
@@ -223,5 +275,5 @@ export function createWorld() {
     });
   }
 
-  return { state, step, reset, placeAirborne, say };
+  return { state, step, reset, placeAirborne, say, configure };
 }

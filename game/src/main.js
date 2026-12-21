@@ -1,8 +1,9 @@
-// main.js — boot and the one loop. Screens: title (live orbiting view of
-// the airfield), play, pause, debrief. Fixed-step physics at 60 Hz with a
-// render each animation frame; ?shot=1|2|3|4 stages a frozen scene instead
-// (see shots.js) and sets window.__shotReady once painted.
-import { BEST_KEY, STEP } from './config.js';
+// main.js — boot and the one loop. Screens: title menu (route / aircraft /
+// sky over a live orbiting view of the airfield), play, pause, debrief.
+// Fixed-step physics at 60 Hz with a render each animation frame;
+// ?shot=1|2|3|4 stages a frozen scene instead (see shots.js) and sets
+// window.__shotReady once painted.
+import { BEST_KEY, SKIES, STEP, cycleSelection, defaultSelection } from './config.js';
 import { createAudio } from './audio.js';
 import { createCamera } from './camera.js';
 import { Renderer, aircraftBasis, cross, norm } from './gl.js';
@@ -37,6 +38,12 @@ function saveBest() {
 let screen = 'title';
 let cameraMode = 'chase';
 let elapsed = 0;
+let selection = defaultSelection();
+let menuRow = 0;
+function applySelection() {
+  world.configure(selection);
+  renderer.setSky(SKIES[selection.sky]);
+}
 
 function drawFrame(dt) {
   let cam;
@@ -53,11 +60,13 @@ function drawFrame(dt) {
   }
   renderer.beginFrame(cam, cam.fov);
   scene.draw(renderer, state, elapsed, screen !== 'title' && cameraMode === 'cockpit');
-  hud.draw({ state, screen, best, renderer, cameraMode, time: elapsed });
+  hud.draw({ state, screen, best, renderer, cameraMode, time: elapsed, selection, menuRow });
 }
 
 if (shot !== null) {
   const staged = stageShot(shot, world);
+  selection = { ...state.selection };
+  renderer.setSky(state.sky);
   cameraMode = staged.cameraMode;
   screen = staged.screen;
   elapsed = 42.5; // fixed time of day / animation phase for repeatable frames
@@ -75,6 +84,7 @@ if (shot !== null) {
   const input = createInput(hudCanvas);
   let accumulator = 0, last = performance.now(), stallBeepAt = 0;
   function startTour() {
+    applySelection();
     world.reset();
     camera.snap(state);
     cameraMode = 'chase';
@@ -89,7 +99,22 @@ if (shot !== null) {
     elapsed += dt;
     // Screen transitions and toggles (edge-triggered).
     if (screen === 'title') {
-      if (input.consume('Enter', 'Space', 'MouseDown')) startTour();
+      if (input.consume('ArrowUp', 'KeyW')) menuRow = (menuRow + 2) % 3;
+      if (input.consume('ArrowDown', 'KeyS')) menuRow = (menuRow + 1) % 3;
+      if (input.consume('ArrowLeft', 'KeyA')) { selection = cycleSelection(selection, menuRow, -1); applySelection(); world.reset(); }
+      if (input.consume('ArrowRight', 'KeyD')) { selection = cycleSelection(selection, menuRow, 1); applySelection(); world.reset(); }
+      if (input.consume('MouseDown')) {
+        const click = input.click();
+        const m = hud.menuLayout();
+        const row = click && click.x >= m.x && click.x <= m.x + m.w
+          ? Math.floor((click.y - m.y - 10) / m.rowH) : -1;
+        if (row >= 0 && row < 3) {
+          menuRow = row;
+          selection = cycleSelection(selection, row, 1);
+          applySelection(); world.reset();
+        } else startTour();
+      }
+      if (input.consume('Enter', 'Space')) startTour();
     } else if (screen === 'play') {
       if (input.consume('KeyP', 'Escape')) screen = 'pause';
       if (input.consume('KeyC')) cameraMode = cameraMode === 'chase' ? 'cockpit' : 'chase';
@@ -100,7 +125,8 @@ if (shot !== null) {
       if (input.consume('KeyP', 'Enter', 'Escape')) screen = 'play';
       if (input.consume('KeyR')) startTour();
     } else if (screen === 'over') {
-      if (input.consume('Enter', 'KeyR', 'MouseDown')) startTour();
+      if (input.consume('Escape')) { screen = 'title'; world.reset(); }
+      else if (input.consume('Enter', 'KeyR', 'MouseDown')) startTour();
     }
     if (input.consume('KeyM')) audio.toggleMute();
     input.clearPressed();

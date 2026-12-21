@@ -1,29 +1,33 @@
-// plane.js — the aeroplane: a cream-and-crimson low-wing tourer built from
-// tapered tubes, panel wings with dihedral, a bubble canopy, spinning
-// propeller, retractable gear and nav lights. Local axes: nose -z, right
-// wing +x, up +y; planeMatrix() orients it from the flight state.
+// plane.js — three aeroplanes from one builder: the cream-and-crimson
+// low-wing Tourer, the olive high-wing Bush Plane on tundra tyres, and
+// the navy-and-yellow Sport with a clipped wing. Tapered tubes, panel
+// wings with dihedral, bubble canopy, spinning propeller, retractable
+// gear and nav lights. Local axes: nose -z, right wing +x, up +y;
+// planeMatrix() orients it from the flight state.
+import { AIRCRAFT } from './config.js';
 import { MeshBuilder, compose, multiply, rotZ, translate } from './gl.js';
 
-const CREAM = [0.94, 0.90, 0.82];
-const CRIMSON = [0.72, 0.13, 0.16];
-const NAVY = [0.10, 0.16, 0.30];
 const GLASS = [0.16, 0.34, 0.52];
 const DARK = [0.13, 0.13, 0.15];
 const METAL = [0.55, 0.57, 0.60];
 
 /** A tapered wing panel from x0..x1 with dihedral rise and thickness. */
-function panel(b, x0, x1, y, rise, zLead0, zLead1, zTrail0, zTrail1, thick, top, bottom) {
+function panel(b, x0, x1, y, rise, zLead0, zLead1, zTrail0, zTrail1, thick, top, bottom, accent) {
   const A = [x0, y, zLead0], B = [x1, y + rise, zLead1], C = [x1, y + rise, zTrail1], D = [x0, y, zTrail0];
   const A2 = [x0, y - thick, zLead0], B2 = [x1, y + rise - thick, zLead1];
   const C2 = [x1, y + rise - thick, zTrail1], D2 = [x0, y - thick, zTrail0];
   b.quad(A, B, C, D, top);            // upper surface
   b.quad(D2, C2, B2, A2, bottom);     // lower surface
-  b.quad(A2, B2, B, A, CRIMSON);      // leading edge
+  b.quad(A2, B2, B, A, accent);       // leading edge
   b.quad(C2, D2, D, C, bottom);       // trailing edge
-  b.quad(B2, C2, C, B, CRIMSON);      // tip
+  b.quad(B2, C2, C, B, accent);       // tip
 }
 
-export function buildPlane(gl) {
+export function buildPlane(gl, variant = AIRCRAFT[0]) {
+  const CREAM = variant.livery.body;
+  const CRIMSON = variant.livery.accent;
+  const NAVY = variant.livery.stripe;
+  const wingY = variant.wingY, span = variant.span;
   const b = new MeshBuilder();
   // Fuselage: tapered tube sections, tail (z=3.9) to spinner backplate (z=-3.7).
   b.tubeZ(0, 0.55, 3.9, 2.2, 0.16, 0.52, CREAM, 12, 1.05);
@@ -38,20 +42,24 @@ export function buildPlane(gl) {
   }
   // Windshield frame (the glass bubble is its own mesh, hidden in cockpit).
   b.box(0, 1.02, -1.62, 0.92, 0.62, 0.10, NAVY);
-  // Main wing (low-wing, gentle dihedral, crimson tips) + aileron shading.
-  panel(b, 0.35, 5.6, -0.18, 0.55, -1.55, -1.05, 0.55, 0.05, 0.17, CREAM, [0.82, 0.78, 0.70]);
-  panel(b, -0.35, -5.6, -0.18, 0.55, -1.55, -1.05, 0.55, 0.05, 0.17, CREAM, [0.82, 0.78, 0.70]);
+  // Main wing (gentle dihedral, accent tips) + aileron shading. Wing
+  // height and span come from the variant: high wing for the bush plane,
+  // clipped wing for the sport.
+  const under = CREAM.map((v) => v * 0.88);
+  panel(b, 0.35, span, wingY, 0.55, -1.55, -1.05, 0.55, 0.05, 0.17, CREAM, under, CRIMSON);
+  panel(b, -0.35, -span, wingY, 0.55, -1.55, -1.05, 0.55, 0.05, 0.17, CREAM, under, CRIMSON);
   for (const s of [-1, 1]) {
-    panel(b, s * 4.55, s * 5.6, 0.22, 0.15, -1.16, -1.05, 0.14, 0.05, 0.13, CRIMSON, CRIMSON);
-    b.box(s * 2.6, 0.02, 0.42, 3.4, 0.05, 0.30, [0.78, 0.74, 0.66]); // flap/aileron line
-    b.box(s * 3.1, 0.16, -0.62, 3.6, 0.06, 0.42, CRIMSON); // wing stripe, reads from chase view
+    panel(b, s * (span - 1.05), s * span, wingY + 0.40, 0.15, -1.16, -1.05, 0.14, 0.05, 0.13, CRIMSON, CRIMSON, CRIMSON);
+    b.box(s * span * 0.46, wingY + 0.20, 0.42, span * 0.6, 0.05, 0.30, under); // flap/aileron line
+    b.box(s * span * 0.55, wingY + 0.34, -0.62, span * 0.64, 0.06, 0.42, CRIMSON); // wing stripe
+    if (wingY > 0.5) b.box(s * 1.15, wingY - 0.55, -0.55, 0.12, 1.25, 0.34, METAL); // lift struts
   }
   // Tailplane + fin with crimson rudder.
-  panel(b, 0.1, 2.05, 0.62, 0.16, 3.05, 3.25, 3.95, 3.90, 0.11, CREAM, CREAM);
-  panel(b, -0.1, -2.05, 0.62, 0.16, 3.05, 3.25, 3.95, 3.90, 0.11, CREAM, CREAM);
+  panel(b, 0.1, 2.05, 0.62, 0.16, 3.05, 3.25, 3.95, 3.90, 0.11, CREAM, CREAM, CRIMSON);
+  panel(b, -0.1, -2.05, 0.62, 0.16, 3.05, 3.25, 3.95, 3.90, 0.11, CREAM, CREAM, CRIMSON);
   for (const s of [-1, 1]) {
     const x = s * 0.07;
-    b.quad([x, 0.62, 2.55], [x, 1.95, 3.30], [x, 1.98, 3.85], [x, 0.62, 3.95], s > 0 ? CREAM : [0.86, 0.82, 0.74]);
+    b.quad([x, 0.62, 2.55], [x, 1.95, 3.30], [x, 1.98, 3.85], [x, 0.62, 3.95], s > 0 ? CREAM : under);
     b.quad([x * 1.15, 0.95, 3.55], [x * 1.15, 1.96, 3.72], [x * 1.15, 1.98, 3.88], [x * 1.15, 0.95, 3.95], CRIMSON);
   }
   b.box(0, 2.0, 3.58, 0.16, 0.10, 0.62, CRIMSON);
@@ -92,11 +100,11 @@ export function buildPlane(gl) {
     g.sphere(x, y, z, r * 0.5, r * 0.45, r * 0.45, METAL, 8, 5);
   };
   g.box(0, -0.75, -2.55, 0.10, 0.85, 0.10, METAL);
-  wheel(0, -1.28, -2.55, 0.34);
+  wheel(0, -1.28, -2.55, variant.tire * 0.8);
   for (const s of [-1, 1]) {
     g.box(s * 1.55, -0.72, -0.55, 0.12, 0.95, 0.12, METAL);
-    g.box(s * 1.55, -1.02, -0.55, 0.30, 0.62, 1.05, CRIMSON); // wheel spat
-    wheel(s * 1.55, -1.30, -0.55, 0.42);
+    if (variant.spats) g.box(s * 1.55, -1.02, -0.55, 0.30, 0.62, 1.05, CRIMSON); // wheel spat
+    wheel(s * 1.55, -1.30, -0.55, variant.tire);
   }
   const gear = g.build(gl);
   return { body, canopy, prop, propDisc, gear };

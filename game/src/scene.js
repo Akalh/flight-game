@@ -3,12 +3,11 @@
 // control tower, village, ~1600 pine trees, wind turbines, hot-air balloons,
 // drifting cloud sprites) and draws it each frame with the target rings,
 // beacon pillar, aircraft, particles and nav lights.
-import { AIRFIELD, RINGS, WORLD } from './config.js';
+import { AIRCRAFT, AIRFIELD, WORLD } from './config.js';
 import { MeshBuilder, compose, identity, multiply, rotX, translate } from './gl.js';
 import { buildPlane, navLights, planeMatrix, propDiscMatrix, propMatrix } from './plane.js';
 import { clamp, createRandom, lerp } from './random.js';
 import { LAKE, colorAt, heightAt, normalAt, onRunway, riverX } from './terrain.js';
-import { RING_NORMALS } from './world.js';
 
 function buildTerrain(gl) {
   const b = new MeshBuilder();
@@ -221,7 +220,7 @@ export function createScene(gl) {
   const { mesh: buildings, turbines } = buildBuildings(gl, rnd);
   const trees = buildTrees(gl, rnd);
   const roads = buildRoads(gl);
-  const plane = buildPlane(gl);
+  const planes = AIRCRAFT.map((variant) => buildPlane(gl, variant));
   // Ring geometries in three states.
   const ringMesh = (color) => { const b = new MeshBuilder(); b.torus(0, 0, 0, 1, 0.045, color, 44, 10); return b.build(gl); };
   const ringGold = ringMesh([1.0, 0.72, 0.16]);
@@ -316,9 +315,10 @@ export function createScene(gl) {
       const z = bl.base[2] + Math.cos(time * 0.016 + bl.phase) * 300;
       renderer.drawMesh(balloon, compose([x, y, z], time * 0.03 + bl.phase, 0, Math.sin(time * 0.2 + bl.phase) * 0.03));
     }
-    // Target rings: gold = next, cyan = upcoming, green = threaded.
-    RINGS.forEach((ring, i) => {
-      const n = RING_NORMALS[i];
+    // Target rings of the selected route: gold = next, cyan = upcoming,
+    // green = threaded.
+    state.rings.forEach((ring, i) => {
+      const n = state.normals[i];
       const yaw = Math.atan2(n[0], n[2]);
       const pitch = -Math.asin(clamp(n[1], -1, 1));
       const isNext = i === state.ringsPassed;
@@ -349,6 +349,7 @@ export function createScene(gl) {
     }
     // The aeroplane. In cockpit view the cowling, spinner and prop disc stay
     // in frame ahead of the pilot, so the view reads as flown, not floating.
+    const plane = planes[state.selection.aircraft];
     renderer.drawMesh(plane.body, planeMatrix(state));
     if (!cockpit) renderer.drawMesh(plane.canopy, planeMatrix(state), { alpha: 0.88, emissive: 0.25 });
     if (!cockpit && state.gear) renderer.drawMesh(plane.gear, planeMatrix(state));

@@ -1,9 +1,11 @@
 // hud.js — the 2-D overlay: compass tape, airspeed/altitude tapes, a lit
 // instrument cluster (airspeed dial, artificial horizon, altimeter,
-// throttle/fuel/hull bars, gear & flap lamps), mission panel, minimap with
-// the ring course, target marker, warnings, and the title / pause /
-// debrief screens. Drawn on a transparent canvas above the WebGL view.
-import { AIRFIELD, RINGS, SUBTITLE, TITLE } from './config.js';
+// throttle/fuel/hull bars, gear & flap lamps), mission panel with wind,
+// minimap with the selected route, target marker, warnings, and the
+// title menu (route / aircraft / sky), pause and debrief screens.
+// Drawn on a transparent canvas above the WebGL view.
+import { AIRCRAFT, AIRFIELD, ROUTES, SKIES, SUBTITLE, TITLE, TOTAL_RINGS } from './config.js';
+import { gradeFor } from './world.js';
 import { clamp, lerp } from './random.js';
 import { colorAt, heightAt, riverX } from './terrain.js';
 
@@ -240,16 +242,16 @@ export function createHud(canvas) {
 
   function missionPanel(state, best) {
     const w = 292, x = 16, y = 16;
-    panel(ctx, x, y, w, 118, 13);
-    text(ctx, `${TITLE} ${SUBTITLE.toUpperCase()}`, x + 16, y + 22, { size: 15, weight: 800, color: GOLD, spacing: 1.2 });
+    panel(ctx, x, y, w, 140, 13);
+    text(ctx, `${state.route.name.toUpperCase()} · ${state.aircraft.name.toUpperCase()}`, x + 16, y + 22, { size: 14.5, weight: 800, color: GOLD, spacing: 1.0 });
     const objective = state.phase === 'complete' ? 'Tour complete — well flown!'
       : state.phase === 'crashed' ? 'Tour over'
-      : !state.airborneOnce ? 'Take off: full throttle, rotate at 70 kt'
-      : state.ringsPassed < RINGS.length ? `Thread ring ${state.ringsPassed + 1} of ${RINGS.length}`
+      : !state.airborneOnce ? 'Take off: full throttle, ease back'
+      : state.ringsPassed < state.rings.length ? `Thread ring ${state.ringsPassed + 1} of ${state.rings.length}`
       : 'All rings! Land on the runway and stop';
     text(ctx, objective, x + 16, y + 46, { size: 14.5, color: '#eaf4ff' });
     // Ring pips.
-    for (let i = 0; i < RINGS.length; i++) {
+    for (let i = 0; i < state.rings.length; i++) {
       const px = x + 22 + i * 30, py = y + 74;
       ctx.beginPath(); ctx.arc(px, py, 9.5, 0, 7);
       ctx.lineWidth = 3.4;
@@ -259,6 +261,10 @@ export function createHud(canvas) {
     }
     text(ctx, `SCORE ${state.score.toLocaleString('en-US')}`, x + 16, y + 101, { size: 15, weight: 800, color: '#fff' });
     text(ctx, `TIME ${fmtTime(state.time)}`, x + 168, y + 101, { size: 14, weight: 700, color: '#bcd9f5' });
+    const windKt = Math.round(state.windNow.speed * 1.944);
+    const windFrom = String(Math.round(state.windNow.fromDeg / 10) * 10 % 360).padStart(3, '0');
+    text(ctx, `WIND ${windFrom}°/${windKt} kt · ${state.sky.name}`,
+      x + 16, y + 124, { size: 12.5, weight: 700, color: windKt >= 14 ? '#ffb35c' : '#8fb6d9' });
     if (best > 0) text(ctx, `BEST ${best.toLocaleString('en-US')}`, x + w - 14, y + 22, { size: 12, align: 'right', color: '#8fb6d9', weight: 700 });
   }
 
@@ -278,9 +284,9 @@ export function createHud(canvas) {
     ctx.beginPath();
     let [sx, sy] = mapXY(AIRFIELD.x, AIRFIELD.z, x, y, size);
     ctx.moveTo(sx, sy);
-    for (const ring of RINGS) { const [px, py] = mapXY(ring.x, ring.z, x, y, size); ctx.lineTo(px, py); }
+    for (const ring of state.rings) { const [px, py] = mapXY(ring.x, ring.z, x, y, size); ctx.lineTo(px, py); }
     ctx.lineTo(sx, sy); ctx.stroke(); ctx.setLineDash([]);
-    RINGS.forEach((ring, i) => {
+    state.rings.forEach((ring, i) => {
       const [px, py] = mapXY(ring.x, ring.z, x, y, size);
       ctx.beginPath(); ctx.arc(px, py, i === state.ringsPassed ? 6.5 + Math.sin(time * 4) * 1.6 : 5, 0, 7);
       ctx.lineWidth = 2.6;
@@ -299,8 +305,8 @@ export function createHud(canvas) {
   }
 
   function targetMarker(state, renderer, time) {
-    if (state.ringsPassed >= RINGS.length) return;
-    const ring = RINGS[state.ringsPassed];
+    if (state.ringsPassed >= state.rings.length) return;
+    const ring = state.rings[state.ringsPassed];
     const p = renderer.project([ring.x, ring.y, ring.z], W, H);
     const dist = Math.hypot(ring.x - state.pos[0], ring.y - state.pos[1], ring.z - state.pos[2]);
     let x, y, offscreen = false;
@@ -369,25 +375,98 @@ export function createHud(canvas) {
     text(ctx, footer, W / 2, y + h - 30, { size: 15, align: 'center', weight: 800, color: accent, spacing: 1 });
   }
 
-  function titleScreen(best, time) {
+  // Menu geometry shared with main.js click handling.
+  function menuLayout() {
+    const w = Math.min(760, W - 60);
+    return { x: W / 2 - w / 2, y: H - 348, w, rowH: 44, rows: 3 };
+  }
+  function titleScreen(best, time, selection, menuRow) {
     const grad = ctx.createLinearGradient(0, 0, 0, H * 0.62);
     grad.addColorStop(0, 'rgba(6,16,34,0.55)'); grad.addColorStop(1, 'rgba(6,16,34,0)');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H * 0.62);
     text(ctx, TITLE, W / 2, 92, { size: 74, align: 'center', weight: 800, color: '#ffffff', spacing: 6 });
     text(ctx, `—  ${SUBTITLE.toUpperCase()}  —`, W / 2, 146, { size: 25, align: 'center', weight: 700, color: GOLD, spacing: 9 });
-    text(ctx, 'Thread eight golden rings around the valley, then land back home before the light goes.',
+    text(ctx, `${TOTAL_RINGS} rings over three routes, three aircraft, three skies — land back home before the light goes.`,
       W / 2, 188, { size: 17.5, align: 'center', color: '#e6f2ff' });
-    const w = Math.min(700, W - 60), x = W / 2 - w / 2, y = H - 308;
-    panel(ctx, x, y, w, 196, 16);
-    const col = (lines, cx) => lines.forEach((l, i) =>
-      text(ctx, l, cx, y + 40 + i * 31, { size: 15.5, align: 'center', color: '#d7e9fa' }));
-    col(['MOUSE — steer (stick)', 'WHEEL / SHIFT — throttle', 'W A S D / ARROWS — pitch & bank'], x + w * 0.27);
-    col(['G — landing gear    F — flaps', 'SPACE — brake    C — cockpit view', 'P — pause    R — restart    M — mute'], x + w * 0.73);
+    const { x, y, w, rowH } = menuLayout();
+    panel(ctx, x, y, w, rowH * 3 + 104, 16);
+    const rows = [
+      ['ROUTE', ROUTES.map((r) => r.name), selection.route, ROUTES[selection.route].blurb],
+      ['AIRCRAFT', AIRCRAFT.map((a) => a.name), selection.aircraft, AIRCRAFT[selection.aircraft].blurb],
+      ['SKY', SKIES.map((k) => k.name), selection.sky, SKIES[selection.sky].blurb],
+    ];
+    rows.forEach(([label, options, chosen, blurb], row) => {
+      const ry = y + 14 + row * rowH;
+      if (row === menuRow) {
+        roundRect(ctx, x + 12, ry - 4, w - 24, rowH - 4, 10);
+        ctx.fillStyle = 'rgba(255,196,77,0.16)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(255,196,77,0.65)'; ctx.lineWidth = 1.4; ctx.stroke();
+      }
+      text(ctx, label, x + 28, ry + 16, { size: 12.5, weight: 800, color: '#8fb6d9', spacing: 2 });
+      options.forEach((name, i) => {
+        const cx = x + w * (0.30 + i * 0.235);
+        const active = i === chosen;
+        if (active) {
+          roundRect(ctx, cx - 82, ry + 2, 164, 30, 9);
+          ctx.fillStyle = GOLD; ctx.fill();
+        }
+        text(ctx, name, cx, ry + 18, { size: 15, align: 'center', weight: 800, color: active ? '#0a1626' : '#cfe6ff' });
+      });
+      text(ctx, blurb, x + w - 24, ry + 16, { size: 12, align: 'right', color: '#9fc4e8' });
+    });
+    text(ctx, '↑↓ choose row · ←→ change · MOUSE steer · G gear · F flaps · C cockpit · P pause · R restart',
+      W / 2, y + rowH * 3 + 40, { size: 13.5, align: 'center', color: '#d7e9fa' });
     const pulse = 0.72 + Math.sin(time * 3.4) * 0.28;
     ctx.globalAlpha = pulse;
-    text(ctx, 'PRESS  ENTER  OR  CLICK  TO  FLY', W / 2, y + 160, { size: 20, align: 'center', weight: 800, color: GOLD, spacing: 2 });
+    text(ctx, 'PRESS  ENTER  TO  FLY', W / 2, y + rowH * 3 + 74, { size: 20, align: 'center', weight: 800, color: GOLD, spacing: 2 });
     ctx.globalAlpha = 1;
     if (best > 0) text(ctx, `Best tour: ${best.toLocaleString('en-US')} pts`, W / 2, 222, { size: 15, align: 'center', color: '#bcd9f5', weight: 700 });
+  }
+
+  // Flight-recorder debrief: every number the flight actually earned.
+  function debrief(state, best) {
+    const w = Math.min(660, W - 60), h = 452;
+    const x = W / 2 - w / 2, y = Math.max(28, H / 2 - h / 2 - 46);
+    panel(ctx, x, y, w, h, 18);
+    const done = state.phase === 'complete';
+    const accent = done ? '#57d977' : '#ff8a7a';
+    ctx.fillStyle = accent; ctx.fillRect(x + 28, y + 24, w - 56, 2.5);
+    text(ctx, done ? 'DEBRIEF — TOUR COMPLETE' : 'DEBRIEF — TOUR OVER', x + 32, y + 54,
+      { size: 27, weight: 800, color: '#fff', spacing: 1 });
+    // Grade stamp.
+    const grade = gradeFor(state);
+    ctx.save();
+    ctx.translate(x + w - 84, y + 78); ctx.rotate(-0.14);
+    ctx.beginPath(); ctx.arc(0, 0, 46, 0, 7);
+    ctx.strokeStyle = grade === 'S' ? GOLD : accent; ctx.lineWidth = 4; ctx.stroke();
+    text(ctx, grade, 0, 2, { size: 52, align: 'center', weight: 800, color: grade === 'S' ? GOLD : accent });
+    ctx.restore();
+    text(ctx, `${state.route.name} · ${state.aircraft.name} · ${state.sky.name}`,
+      x + 32, y + 88, { size: 15.5, weight: 700, color: '#bcd9f5' });
+    const sinkFpm = Math.round(state.touchdownSink * 197);
+    const landing = state.lastLandingQuality
+      ? `${state.lastLandingQuality} (${sinkFpm} fpm)` : 'no landing';
+    const rows = [
+      [`Rings threaded`, `${state.ringsPassed}/${state.rings.length}  ·  ${state.bullseyes} bullseye${state.bullseyes === 1 ? '' : 's'}`, state.breakdown.rings],
+      [`Landing — ${landing}`, '', state.breakdown.landing],
+      [`Time ${fmtTime(state.time)}`, 'time bonus', state.breakdown.time],
+      [`Fuel left ${Math.round(state.fuel * 100)}%`, 'fuel bonus', state.breakdown.fuel],
+      [`Hull ${Math.round(state.hull * 100)}%`, state.hull > 0.85 ? 'barely a scratch' : state.hull > 0.5 ? 'some bent metal' : 'held together by hope', null],
+    ];
+    rows.forEach(([label, note, pts], i) => {
+      const ry = y + 140 + i * 44;
+      text(ctx, label, x + 32, ry, { size: 16.5, weight: 700, color: '#eaf4ff' });
+      if (note) text(ctx, note, x + 32, ry + 20, { size: 12.5, color: '#8fb6d9' });
+      if (pts !== null) text(ctx, `+${pts.toLocaleString('en-US')}`, x + w - 32, ry, { size: 17, align: 'right', weight: 800, color: pts > 0 ? '#fff' : '#7e97b2' });
+      ctx.fillStyle = 'rgba(140,200,255,0.18)'; ctx.fillRect(x + 32, ry + 32, w - 64, 1);
+    });
+    text(ctx, 'TOTAL', x + 32, y + h - 78, { size: 17, weight: 800, color: '#bcd9f5', spacing: 2 });
+    text(ctx, state.score.toLocaleString('en-US'), x + w - 32, y + h - 78,
+      { size: 34, align: 'right', weight: 800, color: GOLD });
+    if (best > 0) text(ctx, `Best ${Math.max(best, state.score).toLocaleString('en-US')}`, x + 32, y + h - 44,
+      { size: 13.5, weight: 700, color: '#8fb6d9' });
+    text(ctx, 'ENTER fly again · ESC back to menu', x + w - 32, y + h - 44,
+      { size: 14.5, align: 'right', weight: 800, color: accent });
   }
 
   // Post feel on the overlay: cinematic vignette + warm sun glare when the
@@ -417,11 +496,11 @@ export function createHud(canvas) {
     }
   }
 
-  function draw({ state, screen, best, renderer, cameraMode, time }) {
+  function draw({ state, screen, best, renderer, cameraMode, time, selection, menuRow }) {
     resize();
     ctx.clearRect(0, 0, W, H);
     postFX(renderer);
-    if (screen === 'title') { titleScreen(best, time); return; }
+    if (screen === 'title') { titleScreen(best, time, selection, menuRow); return; }
     if (cameraMode === 'cockpit') cockpitFrame();
     compass(state);
     missionPanel(state, best);
@@ -444,20 +523,8 @@ export function createHud(canvas) {
       centrePanel('PAUSED', ['The valley waits.'], 'P or ENTER to resume · R to restart');
     } else if (screen === 'over') {
       ctx.fillStyle = 'rgba(4,10,22,0.38)'; ctx.fillRect(0, 0, W, H);
-      if (state.phase === 'complete') {
-        centrePanel('TOUR COMPLETE', [
-          `All ${RINGS.length} rings threaded and a landing you ${state.lastLandingQuality || 'walked away from'}.`,
-          `Time ${fmtTime(state.time)}   ·   Fuel left ${Math.round(state.fuel * 100)}%   ·   Hull ${Math.round(state.hull * 100)}%`,
-          `Final score  ${state.score.toLocaleString('en-US')}`,
-        ], 'ENTER or R to fly the tour again', '#57d977');
-      } else {
-        centrePanel('TOUR OVER', [
-          state.message || 'The aeroplane is bent, the valley unharmed.',
-          `Rings threaded ${state.ringsPassed}/${RINGS.length}   ·   Time ${fmtTime(state.time)}`,
-          `Score  ${state.score.toLocaleString('en-US')}`,
-        ], 'ENTER or R to try again', '#ff8a7a');
-      }
+      debrief(state, best);
     }
   }
-  return { draw };
+  return { draw, menuLayout };
 }

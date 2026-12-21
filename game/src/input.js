@@ -9,6 +9,7 @@ export function createInput(canvas) {
   const keys = new Set();
   const pressed = new Set(); // edge-triggered, drained each frame
   let mouseX = 0, mouseY = 0, mouseSeen = false, wheelThrottle = 0;
+  let lastClick = null; // {x, y} in CSS pixels, for menu hit-testing
   const onKey = (down) => (e) => {
     const code = e.code;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) e.preventDefault();
@@ -23,7 +24,7 @@ export function createInput(canvas) {
     mouseY = clamp((e.clientY / window.innerHeight) * 2 - 1, -1, 1);
   });
   window.addEventListener('wheel', (e) => { wheelThrottle += e.deltaY < 0 ? 0.14 : -0.14; }, { passive: true });
-  canvas.addEventListener('mousedown', () => pressed.add('MouseDown'));
+  canvas.addEventListener('mousedown', (e) => { lastClick = { x: e.clientX, y: e.clientY }; pressed.add('MouseDown'); });
 
   const held = (...codes) => codes.some((c) => keys.has(c));
   /** Per-step control deflections for the flight model. */
@@ -60,5 +61,5 @@ export function createInput(canvas) {
     return hit;
   }
   function clearPressed() { pressed.clear(); }
-  return { read, consume, clearPressed };
+  return { read, consume, clearPressed, click: () => lastClick };
 }
