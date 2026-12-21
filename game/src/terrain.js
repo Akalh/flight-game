@@ -61,15 +61,16 @@ export function normalAt(x, z) {
 }
 
 const FIELDS = [
-  [0.34, 0.62, 0.18], [0.48, 0.72, 0.22], [0.85, 0.66, 0.24], [0.26, 0.52, 0.18],
-  [0.72, 0.58, 0.20], [0.38, 0.68, 0.30], [0.90, 0.76, 0.34], [0.52, 0.38, 0.24],
+  [0.30, 0.60, 0.16], [0.45, 0.72, 0.20], [0.92, 0.70, 0.20], [0.22, 0.50, 0.16],
+  [0.78, 0.60, 0.18], [0.34, 0.68, 0.28], [0.96, 0.80, 0.32], [0.50, 0.36, 0.22],
+  [0.62, 0.52, 0.78], [0.88, 0.52, 0.30], // lavender + poppy accent fields
 ];
 const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 /** Vertex colour for a terrain point: fields, meadow, forest, rock, snow, sand. */
 export function colorAt(x, z, h, ny) {
   const slope = 1 - ny; // 0 flat .. 1 cliff
-  const grain = 0.86 + 0.28 * fbm(x, z, 340);
+  const grain = 0.80 + 0.40 * fbm(x, z, 340) + 0.10 * fbm(x, z, 90);
   let c;
   const rx = riverX(z);
   if (h < 175 && slope < 0.10 && x > rx + 330) {
@@ -79,12 +80,15 @@ export function colorAt(x, z, h, ny) {
     const seam = Math.min(x - cx * 320, z - cz * 320);
     if (seam < 14) c = mix3(c, [0.20, 0.34, 0.16], 0.65);
   } else {
-    c = mix3([0.34, 0.56, 0.24], [0.55, 0.62, 0.30], clamp(fbm(x, z, 1500), 0, 1)); // meadow
-    c = mix3(c, [0.16, 0.34, 0.20], smoothstep(180, 520, h) * 0.8);                  // forest belt
+    c = mix3([0.30, 0.55, 0.20], [0.58, 0.64, 0.28], clamp(fbm(x, z, 1500), 0, 1)); // meadow
+    const forestTex = 0.72 + 0.55 * fbm(x, z, 130); // canopy mottling
+    c = mix3(c, [0.13 * forestTex, 0.34 * forestTex, 0.18 * forestTex], smoothstep(170, 520, h) * 0.88); // forest belt
+    c = mix3(c, [0.72, 0.42, 0.16], smoothstep(0.62, 0.8, fbm(x + 9000, z, 900)) * smoothstep(150, 420, h) * 0.45); // autumn copses
   }
-  c = mix3(c, [0.48, 0.42, 0.36], smoothstep(0.16, 0.42, slope));                     // rock faces
-  c = mix3(c, [0.55, 0.50, 0.46], smoothstep(720, 1080, h) * 0.42);                    // high scree
-  c = mix3(c, [0.96, 0.97, 1.0], smoothstep(1040, 1340, h) * (1 - smoothstep(0.34, 0.55, slope))); // snow
+  const strata = 0.93 + 0.13 * Math.sin(h * 0.045 + fbm(x, z, 700) * 4.0);           // rock strata bands
+  c = mix3(c, [0.50 * strata, 0.44 * strata, 0.38 * strata], smoothstep(0.15, 0.40, slope)); // rock faces
+  c = mix3(c, [0.58, 0.53, 0.48], smoothstep(680, 1020, h) * 0.45);                    // high scree
+  c = mix3(c, [0.97, 0.98, 1.02], smoothstep(960, 1280, h) * (1 - smoothstep(0.32, 0.55, slope))); // snow
   const riverDist = Math.abs(x - rx);
   c = mix3(c, [0.76, 0.68, 0.48], (1 - smoothstep(60, 170, riverDist)) * 0.8);        // sandy banks
   const lx = (x - LAKE.x) / LAKE.rx, lz = (z - LAKE.z) / LAKE.rz;

@@ -169,7 +169,7 @@ function buildTrees(gl, rnd) {
   const b = new MeshBuilder();
   const greens = [[0.13, 0.32, 0.16], [0.17, 0.40, 0.19], [0.22, 0.46, 0.22], [0.30, 0.48, 0.20]];
   let placed = 0, guard = 0;
-  while (placed < 1700 && guard++ < 26000) {
+  while (placed < 2600 && guard++ < 42000) {
     const x = (rnd() * 2 - 1) * 8200, z = (rnd() * 2 - 1) * 8200;
     const h = heightAt(x, z);
     if (h < 46 || h > 720) continue;
@@ -182,8 +182,9 @@ function buildTrees(gl, rnd) {
     // Sparse on farmland, dense in the forest belt and along the river.
     const density = h > 170 ? 0.92 : (Math.abs(x - riverX(z)) < 700 ? 0.55 : 0.16);
     if (rnd() > density) continue;
-    const s = 0.55 + rnd() * 0.62;
-    const c = greens[Math.floor(rnd() * greens.length)];
+    const s = 0.75 + rnd() * 0.85;
+    const autumn = rnd() < 0.06;
+    const c = autumn ? [0.78, 0.42, 0.14] : greens[Math.floor(rnd() * greens.length)];
     b.box(x, h + 3 * s, z, 1.5 * s, 7 * s, 1.5 * s, [0.36, 0.26, 0.18]);
     b.cone(x, h + 5 * s, z, 8 * s, 15 * s, c, 7);
     b.cone(x, h + 13 * s, z, 5.6 * s, 12 * s, [c[0] * 1.12, c[1] * 1.12, c[2] * 1.12], 7);
@@ -272,11 +273,11 @@ export function createScene(gl) {
   ];
   // Clouds: clustered puffs, sorted back-to-front per frame.
   const clouds = [];
-  for (let i = 0; i < 34; i++) {
-    const cx = (rnd() * 2 - 1) * 8200, cz = (rnd() * 2 - 1) * 8200, cy = 1220 + rnd() * 560;
+  for (let i = 0; i < 46; i++) {
+    const cx = (rnd() * 2 - 1) * 8200, cz = (rnd() * 2 - 1) * 8200, cy = 1080 + rnd() * 620;
     const puffs = 3 + Math.floor(rnd() * 4);
     for (let k = 0; k < puffs; k++)
-      clouds.push({ p: [cx + (rnd() - 0.5) * 900, cy + (rnd() - 0.5) * 130, cz + (rnd() - 0.5) * 420], size: 330 + rnd() * 520, alpha: 0.30 + rnd() * 0.26 });
+      clouds.push({ p: [cx + (rnd() - 0.5) * 900, cy + (rnd() - 0.5) * 130, cz + (rnd() - 0.5) * 420], size: 320 + rnd() * 480, alpha: 0.26 + rnd() * 0.24 });
   }
   const cloudBuf = gl.createBuffer();
 
@@ -300,7 +301,7 @@ export function createScene(gl) {
 
   function draw(renderer, state, time, cockpit) {
     renderer.drawMesh(terrain);
-    renderer.drawMesh(water, identity(), { alpha: 0.93, emissive: 0.10 });
+    renderer.drawMesh(water, identity(), { alpha: 0.94, emissive: 0.22 });
     renderer.drawMesh(roads);
     renderer.drawMesh(airfield);
     renderer.drawMesh(buildings);
@@ -331,7 +332,11 @@ export function createScene(gl) {
         renderer.drawMesh(pillar, pillarM, { alpha: 0.055, emissive: 0.7, depthWrite: false });
       }
       const mesh = i < state.ringsPassed ? ringDone : isNext ? ringGold : ringCyan;
-      renderer.drawMesh(mesh, m, { alpha: i < state.ringsPassed ? 0.55 : 0.96, emissive: isNext ? 0.85 : 0.45 });
+      if (isNext) { // halo shell so the target ring blooms against the sky
+        const halo = compose([ring.x, ring.y, ring.z], yaw, pitch, 0, ring.r * pulse * 1.14);
+        renderer.drawMesh(ringGold, halo, { alpha: 0.16 + Math.sin(time * 3.2) * 0.05, emissive: 1.2, depthWrite: false });
+      }
+      renderer.drawMesh(mesh, m, { alpha: i < state.ringsPassed ? 0.55 : 0.98, emissive: isNext ? 1.05 : 0.55 });
     });
     // Blob shadow: the height cue every pilot reads.
     const groundY = onRunway(state.pos[0], state.pos[2], 6) ? AIRFIELD.elevation : heightAt(state.pos[0], state.pos[2]);
@@ -342,18 +347,32 @@ export function createScene(gl) {
         [s,0,0,0, 0,0,s,0, 0,-s,0,0, 0,0,0,1]); // rotate disc flat
       renderer.drawMesh(shadowDisc, shadowM, { alpha: clamp(0.42 - agl * 0.0009, 0.05, 0.42), depthWrite: false });
     }
-    // The aeroplane (hidden body in cockpit view; prop still spins ahead).
-    if (!cockpit) {
-      renderer.drawMesh(plane.body, planeMatrix(state));
-      if (state.gear) renderer.drawMesh(plane.gear, planeMatrix(state));
-    }
+    // The aeroplane. In cockpit view the cowling, spinner and prop disc stay
+    // in frame ahead of the pilot, so the view reads as flown, not floating.
+    renderer.drawMesh(plane.body, planeMatrix(state));
+    if (!cockpit) renderer.drawMesh(plane.canopy, planeMatrix(state), { alpha: 0.88, emissive: 0.25 });
+    if (!cockpit && state.gear) renderer.drawMesh(plane.gear, planeMatrix(state));
     const rpm = clamp(state.throttle * 1.4 + state.speed / 130, 0, 1);
     if (!cockpit && rpm > 0.25) renderer.drawMesh(plane.propDisc, propDiscMatrix(state), { alpha: 0.09 + rpm * 0.08, depthWrite: false });
-    if (!cockpit && rpm <= 0.9) renderer.drawMesh(plane.prop, propMatrix(state));
+    if (rpm <= 0.9) renderer.drawMesh(plane.prop, propMatrix(state));
     // Particles + nav lights + runway edge lights as glowing points.
     const pts = [];
     for (const pt of state.particles) pts.push(pt.p[0], pt.p[1], pt.p[2], pt.color[0], pt.color[1], pt.color[2], pt.size * (1 + pt.life));
     if (!cockpit) for (const l of navLights(state, time)) pts.push(...l);
+    // Wingtip vapour: streams off both tips in hard turns / at speed.
+    if (!cockpit && state.speed > 52 && !state.onGround) {
+      const trail = clamp((Math.abs(state.roll) - 0.28) * 2.2, 0, 1) * 0.8 + clamp((state.speed - 78) / 60, 0, 0.5);
+      if (trail > 0.04) {
+        const m = planeMatrix(state);
+        for (const sx of [-5.6, 5.6]) for (let k = 0; k < 14; k++) {
+          const back = k * 2.6, spread = k * 0.16;
+          const lx = sx + Math.sin(time * 7 + k * 1.7 + sx) * spread * 0.4;
+          const ly = 0.42 + k * 0.05, lz = -0.5 + back;
+          pts.push(m[0]*lx + m[4]*ly + m[8]*lz + m[12], m[1]*lx + m[5]*ly + m[9]*lz + m[13],
+                   m[2]*lx + m[6]*ly + m[10]*lz + m[14], 0.96, 0.97, 1.0, (2.6 + k * 0.55) * trail);
+        }
+      }
+    }
     for (let z = -AIRFIELD.length / 2; z <= AIRFIELD.length / 2; z += 100)
       for (const s of [-1, 1]) pts.push(AIRFIELD.x + s * (AIRFIELD.width / 2 + 7), AIRFIELD.elevation + 1.2, AIRFIELD.z + z, 1, 0.85, 0.45, 2.0);
     pts.push(300, AIRFIELD.elevation + 76, AIRFIELD.z - 60, (time % 1.6) < 0.8 ? 0.2 : 1, 1, 0.35, 3.4); // tower beacon

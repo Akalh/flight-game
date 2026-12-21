@@ -5,26 +5,54 @@
 
 const MESH_VS = `
 attribute vec3 aPos; attribute vec3 aNor; attribute vec3 aCol;
-uniform mat4 uMVP; uniform mat4 uModel; uniform vec3 uSunDir;
-varying vec3 vCol; varying float vDist; varying vec3 vWorld;
+uniform mat4 uMVP; uniform mat4 uModel; uniform vec3 uSunDir; uniform vec3 uCamPos;
+varying vec3 vCol; varying float vDist; varying vec3 vWorld; varying vec3 vNor; varying vec3 vView;
 void main(){
   vec4 world = uModel * vec4(aPos,1.0);
   vWorld = world.xyz;
   vec3 n = normalize(mat3(uModel) * aNor);
+  vNor = n;
+  vView = normalize(uCamPos - world.xyz);
   float diff = max(dot(n,uSunDir),0.0);
-  float hemi = 0.5 + 0.5*n.y;
-  vCol = aCol * (0.32 + 0.24*hemi + 0.66*diff);
+  float wrap = pow(clamp((dot(n,uSunDir)+0.55)/1.55,0.0,1.0),1.6); // wrapped diffuse: soft terminator
+  vec3 hemi = mix(vec3(0.42,0.36,0.28), vec3(0.55,0.68,0.92), 0.5+0.5*n.y); // ground bounce -> sky ambient
+  vec3 sunCol = vec3(1.25,0.92,0.62);
+  vec3 lit = aCol * (hemi*0.38 + sunCol*(diff*1.05 + wrap*0.22));
+  // Specular sheen + fresnel rim so surfaces read as lit, not flat.
+  vec3 hv = normalize(uSunDir + vView);
+  float spec = pow(max(dot(n,hv),0.0), 42.0) * 0.16;
+  float fres = pow(1.0 - max(dot(n,vView),0.0), 3.0) * 0.10;
+  lit += (spec + fres) * vec3(1.0,0.88,0.70);
+  vCol = lit;
   vec4 clip = uMVP * vec4(aPos,1.0);
   vDist = clip.w;
   gl_Position = clip;
 }`;
 const MESH_FS = `
-precision mediump float;
-varying vec3 vCol; varying float vDist; varying vec3 vWorld;
+precision highp float;
+varying vec3 vCol; varying float vDist; varying vec3 vWorld; varying vec3 vNor; varying vec3 vView;
 uniform vec3 uFogColor; uniform float uFogDensity; uniform float uAlpha; uniform float uEmissive;
+uniform vec3 uSunDir;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
+float hash21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x), mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x), f.y); }
 void main(){
-  float f = 1.0 - exp(-uFogDensity*uFogDensity*vDist*vDist);
-  vec3 col = mix(vCol*(1.0+uEmissive), uFogColor, clamp(f,0.0,1.0));
+  vec3 col = vCol*(1.0+uEmissive);
+  float detail = vnoise(vWorld.xz*0.03);
+  col *= mix(1.0, 0.84 + detail*0.34, clamp(vNor.y,0.0,1.0) * clamp(1.0 - vDist/2600.0, 0.0, 1.0));
+  // Height fog: denser in the valley, thinner on the peaks, warm toward the sun.
+  float heightFactor = clamp(1.12 - vWorld.y/1800.0, 0.55, 1.12);
+  float f = 1.0 - exp(-uFogDensity*uFogDensity*vDist*vDist*heightFactor);
+  vec3 viewDir = -vView;
+  float sunScatter = pow(max(dot(viewDir,uSunDir),0.0),6.0);
+  vec3 fogCol = mix(uFogColor, vec3(1.0,0.72,0.45), sunScatter*0.55);
+  col = mix(col, fogCol, clamp(f,0.0,1.0));
+  // Filmic grade: ACES tonemap, gentle saturation lift, warm highlights.
+  col = aces(col*1.28);
+  float lum = dot(col, vec3(0.299,0.587,0.114));
+  col = mix(vec3(lum), col, 1.26);
+  col = pow(col, vec3(0.96,1.0,1.05));
   gl_FragColor = vec4(col, uAlpha);
 }`;
 const SKY_VS = `
@@ -34,19 +62,30 @@ const SKY_FS = `
 precision mediump float;
 varying vec2 vXY;
 uniform vec3 uRight; uniform vec3 uUp; uniform vec3 uFwd; uniform vec3 uSunDir;
-uniform float uTanFov; uniform float uAspect;
+uniform float uTanFov; uniform float uAspect; uniform float uTime;
+float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
 void main(){
   vec3 dir = normalize(uFwd + uRight*(vXY.x*uTanFov*uAspect) + uUp*(vXY.y*uTanFov));
   float h = clamp(dir.y,-0.12,1.0);
-  vec3 zen = vec3(0.13,0.34,0.68);
-  vec3 mid = vec3(0.42,0.64,0.88);
-  vec3 hor = vec3(0.98,0.80,0.58);
-  vec3 col = mix(hor, mid, smoothstep(0.0,0.16,h));
-  col = mix(col, zen, smoothstep(0.12,0.65,h));
+  vec3 zen = vec3(0.10,0.30,0.66);
+  vec3 mid = vec3(0.36,0.60,0.90);
+  vec3 low = vec3(0.78,0.82,0.92);
+  vec3 hor = vec3(1.02,0.74,0.46);
+  vec3 col = mix(hor, low, smoothstep(0.0,0.07,h));
+  col = mix(col, mid, smoothstep(0.05,0.28,h));
+  col = mix(col, zen, smoothstep(0.22,0.72,h));
   float sunAmt = max(dot(dir,uSunDir),0.0);
-  col += vec3(1.0,0.62,0.28)*pow(sunAmt,18.0)*0.36;          // warm glow
-  col += vec3(1.0,0.85,0.60)*pow(sunAmt,600.0)*1.35;          // sun disc
-  col = mix(vec3(0.92,0.78,0.62), col, smoothstep(-0.12,0.015,dir.y)); // haze below horizon
+  col += vec3(1.0,0.55,0.22)*pow(sunAmt,6.0)*0.18;            // broad warm glow
+  col += vec3(1.0,0.66,0.32)*pow(sunAmt,42.0)*0.38;           // inner halo
+  col += vec3(1.0,0.88,0.66)*smoothstep(0.99990,0.99997,sunAmt)*1.5; // sun disc
+  // High cirrus streaks, lit warm near the sun.
+  vec2 cuv = dir.xz/(abs(dir.y)+0.18);
+  float cir = noise(cuv*vec2(1.4,4.2)+vec2(uTime*0.004,0.0));
+  cir = smoothstep(0.58,0.92,cir) * smoothstep(0.03,0.22,dir.y) * (1.0-smoothstep(0.45,0.85,dir.y));
+  col = mix(col, mix(vec3(0.96,0.97,1.0), vec3(1.05,0.78,0.55), pow(sunAmt,3.0)), cir*0.35);
+  col = mix(vec3(0.94,0.76,0.58), col, smoothstep(-0.12,0.015,dir.y)); // haze below horizon
   gl_FragColor = vec4(col,1.0);
 }`;
 const SPRITE_VS = `
@@ -240,9 +279,9 @@ export class Renderer {
     this.skyProg = program(gl, SKY_VS, SKY_FS);
     this.spriteProg = program(gl, SPRITE_VS, SPRITE_FS);
     this.pointProg = program(gl, POINT_VS, POINT_FS);
-    this.sunDir = norm([-0.55, 0.42, -0.72]); // low sun to the north-west: ahead on the tour
-    this.fogColor = [0.72, 0.80, 0.90];
-    this.fogDensity = 0.000056;
+    this.sunDir = norm([-0.58, 0.34, -0.74]); // golden-hour sun, low to the north-west: ahead on the tour
+    this.fogColor = [0.70, 0.79, 0.91];
+    this.fogDensity = 0.000044;
     // Fullscreen triangle for the sky.
     this.skyBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
@@ -252,21 +291,28 @@ export class Renderer {
   }
   makeCloudTexture() {
     const gl = this.gl;
-    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const c = document.createElement('canvas'); c.width = c.height = 256;
     const ctx = c.getContext('2d');
-    const rnd = (() => { let s = 1234567; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
-    for (let i = 0; i < 46; i++) {
-      const x = 24 + rnd() * 80, y = 48 + rnd() * 36, r = 12 + rnd() * 26;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      const shade = 235 + Math.floor(rnd() * 20);
-      g.addColorStop(0, `rgba(${shade},${shade - 4},${shade + 4},0.34)`);
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    const rnd = (() => { let s = 987654321; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+    // Shadowed base first, then bright tops offset up-left toward the sun.
+    for (let layer = 0; layer < 3; layer++) {
+      const puffs = 34 - layer * 6;
+      for (let i = 0; i < puffs; i++) {
+        const spread = 1 - layer * 0.22;
+        const x = 128 + (rnd() - 0.5) * 190 * spread - layer * 14;
+        const y = 150 - layer * 30 + (rnd() - 0.5) * 52 * spread;
+        const r = (26 + rnd() * 44) * (1 - layer * 0.16);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        if (layer === 0) { g.addColorStop(0, 'rgba(148,158,182,0.30)'); g.addColorStop(1, 'rgba(148,158,182,0)'); }
+        else if (layer === 1) { g.addColorStop(0, 'rgba(232,236,248,0.34)'); g.addColorStop(1, 'rgba(255,255,255,0)'); }
+        else { g.addColorStop(0, 'rgba(255,252,246,0.42)'); g.addColorStop(1, 'rgba(255,255,255,0)'); }
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      }
     }
     // Warm underlighting from the low sun.
-    const warm = ctx.createLinearGradient(0, 40, 0, 128);
-    warm.addColorStop(0, 'rgba(255,190,130,0)'); warm.addColorStop(1, 'rgba(255,170,110,0.20)');
-    ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = warm; ctx.fillRect(0, 0, 128, 128);
+    const warm = ctx.createLinearGradient(0, 90, 0, 256);
+    warm.addColorStop(0, 'rgba(255,190,130,0)'); warm.addColorStop(1, 'rgba(255,158,92,0.30)');
+    ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = warm; ctx.fillRect(0, 0, 256, 256);
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
@@ -304,6 +350,7 @@ export class Renderer {
     gl.uniform3fv(sp.uniforms.uSunDir, this.sunDir);
     gl.uniform1f(sp.uniforms.uTanFov, Math.tan(fovY / 2));
     gl.uniform1f(sp.uniforms.uAspect, aspect);
+    gl.uniform1f(sp.uniforms.uTime, performance.now() / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disableVertexAttribArray(sp.attribs.aXY);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
@@ -322,6 +369,7 @@ export class Renderer {
     gl.uniformMatrix4fv(pr.uniforms.uMVP, false, multiply(this.vp, model));
     gl.uniformMatrix4fv(pr.uniforms.uModel, false, model);
     gl.uniform3fv(pr.uniforms.uSunDir, this.sunDir);
+    gl.uniform3fv(pr.uniforms.uCamPos, this.cam.pos);
     gl.uniform3fv(pr.uniforms.uFogColor, this.fogColor);
     gl.uniform1f(pr.uniforms.uFogDensity, this.fogDensity);
     gl.uniform1f(pr.uniforms.uAlpha, alpha);

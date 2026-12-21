@@ -390,9 +390,37 @@ export function createHud(canvas) {
     if (best > 0) text(ctx, `Best tour: ${best.toLocaleString('en-US')} pts`, W / 2, 222, { size: 15, align: 'center', color: '#bcd9f5', weight: 700 });
   }
 
+  // Post feel on the overlay: cinematic vignette + warm sun glare when the
+  // pilot looks toward the low sun. Cheap, and it sells the golden hour.
+  function postFX(renderer) {
+    const vg = ctx.createRadialGradient(W / 2, H * 0.46, Math.min(W, H) * 0.42, W / 2, H * 0.52, Math.max(W, H) * 0.78);
+    vg.addColorStop(0, 'rgba(6,10,26,0)');
+    vg.addColorStop(0.72, 'rgba(6,10,26,0.10)');
+    vg.addColorStop(1, 'rgba(4,8,22,0.42)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    if (renderer && renderer.cam && renderer.sunDir) {
+      const cam = renderer.cam, sun = renderer.sunDir;
+      const facing = cam.fwd[0] * sun[0] + cam.fwd[1] * sun[1] + cam.fwd[2] * sun[2];
+      if (facing > 0.55) {
+        const far = [cam.pos[0] + sun[0] * 9000, cam.pos[1] + sun[1] * 9000, cam.pos[2] + sun[2] * 9000];
+        const pt = renderer.project(far, W, H);
+        if (pt) {
+          const strength = Math.min(1, (facing - 0.55) / 0.45);
+          const R = Math.max(W, H) * (0.28 + strength * 0.32);
+          const gl = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, R);
+          gl.addColorStop(0, `rgba(255,214,150,${0.16 * strength})`);
+          gl.addColorStop(0.35, `rgba(255,170,90,${0.07 * strength})`);
+          gl.addColorStop(1, 'rgba(255,150,70,0)');
+          ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+        }
+      }
+    }
+  }
+
   function draw({ state, screen, best, renderer, cameraMode, time }) {
     resize();
     ctx.clearRect(0, 0, W, H);
+    postFX(renderer);
     if (screen === 'title') { titleScreen(best, time); return; }
     if (cameraMode === 'cockpit') cockpitFrame();
     compass(state);

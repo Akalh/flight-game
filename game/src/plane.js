@@ -36,8 +36,7 @@ export function buildPlane(gl) {
     b.quad([s * 0.80, 0.42, -2.9], [s * 0.84, 0.40, -0.4], [s * 0.66, 0.52, 2.0], [s * 0.30, 0.66, 3.6], CRIMSON);
     b.quad([s * 0.80, 0.24, -2.9], [s * 0.84, 0.22, -0.4], [s * 0.66, 0.36, 2.0], [s * 0.30, 0.52, 3.6], NAVY);
   }
-  // Bubble canopy + windshield frame.
-  b.sphere(0, 0.92, -0.55, 0.58, 0.52, 1.25, GLASS, 12, 7);
+  // Windshield frame (the glass bubble is its own mesh, hidden in cockpit).
   b.box(0, 1.02, -1.62, 0.92, 0.62, 0.10, NAVY);
   // Main wing (low-wing, gentle dihedral, crimson tips) + aileron shading.
   panel(b, 0.35, 5.6, -0.18, 0.55, -1.55, -1.05, 0.55, 0.05, 0.17, CREAM, [0.82, 0.78, 0.70]);
@@ -62,6 +61,9 @@ export function buildPlane(gl) {
   b.box(3.4, -0.05, -1.35, 0.05, 0.05, 0.85, METAL);
   b.box(0, 1.55, 0.75, 0.05, 0.55, 0.08, DARK);
   const body = b.build(gl);
+  const canopyB = new MeshBuilder();
+  canopyB.sphere(0, 0.92, -0.55, 0.58, 0.52, 1.25, GLASS, 14, 8);
+  const canopy = canopyB.build(gl);
 
   // Propeller: spinner + two blades, spun about z at draw time.
   const p = new MeshBuilder();
@@ -97,7 +99,7 @@ export function buildPlane(gl) {
     wheel(s * 1.55, -1.30, -0.55, 0.42);
   }
   const gear = g.build(gl);
-  return { body, prop, propDisc, gear };
+  return { body, canopy, prop, propDisc, gear };
 }
 
 /** Model matrix placing the aircraft at the flight state (nose -z convention). */

@@ -13,9 +13,9 @@ export function createCamera() {
     if (mode === 'cockpit') {
       const basis = aircraftBasis(state.heading, state.pitch, state.roll);
       const pos = [
-        state.pos[0] + basis.fwd[0] * 0.4 + basis.up[0] * 1.35,
-        state.pos[1] + basis.fwd[1] * 0.4 + basis.up[1] * 1.35,
-        state.pos[2] + basis.fwd[2] * 0.4 + basis.up[2] * 1.35,
+        state.pos[0] + basis.fwd[0] * 1.15 + basis.up[0] * 1.68,
+        state.pos[1] + basis.fwd[1] * 1.15 + basis.up[1] * 1.68,
+        state.pos[2] + basis.fwd[2] * 1.15 + basis.up[2] * 1.68,
       ];
       return { pos, ...basis, fov: 1.18 };
     }
@@ -25,11 +25,11 @@ export function createCamera() {
     chaseHeading += dh * clamp(dt * 3.4, 0, 1);
     chasePitch = lerp(chasePitch, state.pitch, clamp(dt * 3.0, 0, 1));
     const back = aircraftBasis(chaseHeading, chasePitch * 0.72, state.roll * 0.42);
-    const dist = state.onGround ? 26 : 22;
+    const dist = state.onGround ? 24 : 17.5;
     const pos = [
-      state.pos[0] - back.fwd[0] * dist + back.up[0] * 6.8,
-      state.pos[1] - back.fwd[1] * dist + back.up[1] * 6.8,
-      state.pos[2] - back.fwd[2] * dist + back.up[2] * 6.8,
+      state.pos[0] - back.fwd[0] * dist + back.up[0] * 5.4,
+      state.pos[1] - back.fwd[1] * dist + back.up[1] * 5.4,
+      state.pos[2] - back.fwd[2] * dist + back.up[2] * 5.4,
     ];
     const minY = heightAt(pos[0], pos[2]) + 3.2;
     if (pos[1] < minY) pos[1] = minY;

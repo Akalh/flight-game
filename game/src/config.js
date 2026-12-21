@@ -2,7 +2,7 @@
 // world size, the airfield, the ring course, flight-model limits and scoring.
 export const WORLD = {
   size: 19000,          // terrain is a square this many metres across, centred on origin
-  grid: 190,            // terrain vertices per side (100 m cells)
+  grid: 240,            // terrain vertices per side (~63 m cells)
   ceiling: 2600,        // soft service ceiling, metres
   fogDensity: 0.000056, // exponential distance fog
 };
