@@ -11,8 +11,12 @@ peak and past the lake — then bring the aeroplane home and land it on the
 runway before your fuel (or the light) runs out.
 
 Everything is original and self-contained: a hand-written WebGL renderer (no
-libraries, no assets, no network requests), procedural terrain, a modelled
-cream-and-crimson tourer with spinning propeller and nav lights, and
+libraries, no assets, no network requests) with golden-hour lighting —
+hemisphere ambient, wrapped diffuse, specular sheen, height fog with sun
+scatter, ACES filmic tonemapping, cirrus sky, shaded billboard clouds,
+vignette and sun glare — procedural terrain with patchwork fields, forest
+mottling, rock strata and snow peaks, a modelled cream-and-crimson tourer
+with spinning propeller, wingtip vapour trails and nav lights, and
 synthesised WebAudio engine, wind and chimes.
 
 ## How to play
